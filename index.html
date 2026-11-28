@@ -34,7 +34,8 @@ body{background:var(--bg);color:var(--fg);font:16px/1.5 "Hiragino Sans","Yu Goth
 <button id="bc">→ 枝を伸ばす</button>
 <button id="bs">↓ 下に並べる</button>
 <button id="bd">✕ 削除</button>
-<span class="hint">Tab＝→　Enter＝↓　空欄でBackspace＝削除</span>
+<button id="bu">↶ 戻す</button><button id="br">↷ やり直す</button>
+<span class="hint">Tab＝→　Enter＝↓　Ctrl+Z／Ctrl+Y＝戻す／やり直す</span>
 </div>
 <div class="wrap" id="tree"></div>
 <script>
@@ -46,7 +47,20 @@ try{const s=localStorage.getItem("tree-v1");if(s){root=JSON.parse(s);uid=maxId(r
 if(!root){root=mk("合成高分子化合物");root.kids.push(mk("付加重合"),mk("縮合重合"))}
 sel=root.id;
 const box=document.getElementById("tree");
-const bc=document.getElementById("bc"),bs=document.getElementById("bs"),bd=document.getElementById("bd");
+const bc=document.getElementById("bc"),bs=document.getElementById("bs"),bd=document.getElementById("bd"),bu=document.getElementById("bu"),br=document.getElementById("br");
+let undo=[],redo=[],editing=false;
+const snap=()=>JSON.stringify(root);
+function upd(){bu.disabled=!undo.length;br.disabled=!redo.length}
+function pushUndo(s){undo.push(s);if(undo.length>200)undo.shift();redo=[];editing=false;upd()}
+function prune(keep,n=root){
+  let ch=false;
+  for(let i=n.kids.length-1;i>=0;i--){
+    const k=n.kids[i];
+    if(prune(keep,k))ch=true;
+    if(!k.kids.length&&!k.text.trim()&&k.id!==keep){n.kids.splice(i,1);ch=true}
+  }
+  return ch;
+}
 function save(){try{localStorage.setItem("tree-v1",JSON.stringify(root))}catch(e){}}
 function find(n,id,p=null){if(n.id===id)return{n,p};for(const k of n.kids){const r=find(k,id,n);if(r)return r}return null}
 function setSel(id){
@@ -59,11 +73,25 @@ function build(n){
   const l=document.createElement("span");
   l.className="label";l.contentEditable="true";l.dataset.id=n.id;l.textContent=n.text;l.spellcheck=false;
   l.addEventListener("focus",()=>setSel(n.id));
-  l.addEventListener("input",()=>{n.text=l.textContent;save()});
+  l.addEventListener("blur",()=>{
+    editing=false;
+    setTimeout(()=>{
+      if(!find(root,n.id))return;
+      const a=document.activeElement,keep=a&&a.classList&&a.classList.contains("label")?+a.dataset.id:null;
+      const before=snap();
+      if(prune(keep)){
+        undo.push(before);redo=[];upd();
+        if(!find(root,sel))sel=root.id;
+        save();render(null);
+        if(keep){const el=box.querySelector('[data-id="'+keep+'"]');el&&el.focus()}
+      }
+    },0);
+  });
+  l.addEventListener("input",()=>{if(!editing){pushUndo(snap());editing=true}n.text=l.textContent;save()});
   l.addEventListener("keydown",e=>{
     if(e.key==="Enter"){e.preventDefault();e.isComposing||(n.id===root.id?addChild():addSib())}
     else if(e.key==="Tab"){e.preventDefault();addChild()}
-    else if(e.key==="Backspace"&&!l.textContent&&n.id!==root.id){e.preventDefault();del()}
+    
   });
   row.appendChild(l);
   if(n.kids.length){
@@ -73,30 +101,39 @@ function build(n){
   }
   return row;
 }
-function render(focusId){
+function render(focusId,all=true){
   box.innerHTML="";box.appendChild(build(root));
   setSel(focusId||sel);
   if(focusId){
     const el=box.querySelector('[data-id="'+focusId+'"]');
-    if(el){el.focus();const r=document.createRange();r.selectNodeContents(el);const s=getSelection();s.removeAllRanges();s.addRange(r)}
+    if(el){el.focus();if(all){const r=document.createRange();r.selectNodeContents(el);const s=getSelection();s.removeAllRanges();s.addRange(r)}}
   }
 }
-function go(id){save();render(id)}
-function addChild(){const{n}=find(root,sel);const c=mk("");n.kids.push(c);go(c.id)}
-function addSib(){
+function go(id){prune(id);if(!find(root,sel))sel=root.id;save();render(id)}
+function addChild(){pushUndo(snap());const{n}=find(root,sel);const c=mk("");n.kids.push(c);go(c.id)}
+function addSib(){if(sel!==root.id)pushUndo(snap());
   if(sel===root.id)return;
   const{p}=find(root,sel);const i=p.kids.findIndex(k=>k.id===sel);
   const c=mk("");p.kids.splice(i+1,0,c);go(c.id);
 }
-function del(){
+function del(){if(sel!==root.id)pushUndo(snap());
   if(sel===root.id)return;
   const{p}=find(root,sel);const i=p.kids.findIndex(k=>k.id===sel);
   p.kids.splice(i,1);
   go(p.kids[i-1]?p.kids[i-1].id:p.id);
 }
-[bc,bs,bd].forEach(b=>b.addEventListener("mousedown",e=>e.preventDefault()));
-bc.onclick=addChild;bs.onclick=addSib;bd.onclick=del;
-render();
+function restore(s){root=JSON.parse(s);uid=Math.max(uid,maxId(root));editing=false;if(!find(root,sel))sel=root.id;save();render(sel,false);upd()}
+function undoOp(){if(!undo.length)return;redo.push(snap());restore(undo.pop())}
+function redoOp(){if(!redo.length)return;undo.push(snap());restore(redo.pop())}
+[bc,bs,bd,bu,br].forEach(b=>b.addEventListener("mousedown",e=>e.preventDefault()));
+bc.onclick=addChild;bs.onclick=addSib;bd.onclick=del;bu.onclick=undoOp;br.onclick=redoOp;
+document.addEventListener("keydown",e=>{
+  if(e.isComposing||!(e.ctrlKey||e.metaKey))return;
+  const k=e.key.toLowerCase();
+  if(k==="z"){e.preventDefault();e.shiftKey?redoOp():undoOp()}
+  else if(k==="y"){e.preventDefault();redoOp()}
+});
+render();upd();
 </script>
 </body>
 </html>
