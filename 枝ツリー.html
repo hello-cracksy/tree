@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>枝ツリー</title>
+<style>
+:root{--bg:#fafaf7;--fg:#222;--line:#8a8a80;--acc:#2f6fdb;--card:#fff;--mut:#777;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1c1c1a;--fg:#ececE6;--line:#8b8b82;--acc:#7aa8ff;--card:#2a2a27;--mut:#999}}
+:root[data-theme="dark"]{--bg:#1c1c1a;--fg:#ececE6;--line:#8b8b82;--acc:#7aa8ff;--card:#2a2a27;--mut:#999}
+html,body{margin:0}
+body{background:var(--bg);color:var(--fg);font:16px/1.5 "Hiragino Sans","Yu Gothic",system-ui,sans-serif}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+.bar button{font:inherit;padding:6px 14px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg);cursor:pointer}
+.bar button:disabled{opacity:.35;cursor:default}
+.hint{font-size:13px;color:var(--mut);margin-left:auto}
+.wrap{overflow-x:auto;padding:24px 16px 80px}
+.row{display:flex;align-items:flex-start}
+.label{display:inline-block;box-sizing:border-box;height:32px;line-height:29px;min-width:3em;padding:0 10px;border-radius:3px;white-space:nowrap;outline:none;border:1.5px solid var(--line);background:var(--card)}
+.label.sel{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+.kids{position:relative;padding-left:36px}
+.kids::before,.kid::before{content:"";position:absolute;top:16px;width:18px;border-top:1.5px solid var(--line)}
+.kids::before{left:0}
+.kid{position:relative;padding-bottom:4px}
+.kid::before{left:-18px}
+.kid::after{content:"";position:absolute;left:-18px;top:0;bottom:0;border-left:1.5px solid var(--line)}
+.kid:first-child::after{top:16px}
+.kid:last-child::after{bottom:auto;height:16px}
+.kid:first-child:last-child::after{display:none}
+</style>
+</head>
+<body>
+<div class="bar">
+<button id="bc">→ 枝を伸ばす</button>
+<button id="bs">↓ 下に並べる</button>
+<button id="bd">✕ 削除</button>
+<span class="hint">Tab＝→　Enter＝↓　空欄でBackspace＝削除</span>
+</div>
+<div class="wrap" id="tree"></div>
+<script>
+let uid=0;
+const mk=t=>({id:++uid,text:t,kids:[]});
+const maxId=n=>Math.max(n.id,...n.kids.map(maxId));
+let root=null,sel=null;
+try{const s=localStorage.getItem("tree-v1");if(s){root=JSON.parse(s);uid=maxId(root)}}catch(e){}
+if(!root){root=mk("合成高分子化合物");root.kids.push(mk("付加重合"),mk("縮合重合"))}
+sel=root.id;
+const box=document.getElementById("tree");
+const bc=document.getElementById("bc"),bs=document.getElementById("bs"),bd=document.getElementById("bd");
+function save(){try{localStorage.setItem("tree-v1",JSON.stringify(root))}catch(e){}}
+function find(n,id,p=null){if(n.id===id)return{n,p};for(const k of n.kids){const r=find(k,id,n);if(r)return r}return null}
+function setSel(id){
+  sel=id;
+  box.querySelectorAll(".label").forEach(l=>l.classList.toggle("sel",+l.dataset.id===id));
+  bs.disabled=bd.disabled=(id===root.id);
+}
+function build(n){
+  const row=document.createElement("div");row.className="row";
+  const l=document.createElement("span");
+  l.className="label";l.contentEditable="true";l.dataset.id=n.id;l.textContent=n.text;l.spellcheck=false;
+  l.addEventListener("focus",()=>setSel(n.id));
+  l.addEventListener("input",()=>{n.text=l.textContent;save()});
+  l.addEventListener("keydown",e=>{
+    if(e.key==="Enter"){e.preventDefault();e.isComposing||(n.id===root.id?addChild():addSib())}
+    else if(e.key==="Tab"){e.preventDefault();addChild()}
+    else if(e.key==="Backspace"&&!l.textContent&&n.id!==root.id){e.preventDefault();del()}
+  });
+  row.appendChild(l);
+  if(n.kids.length){
+    const ks=document.createElement("div");ks.className="kids";
+    n.kids.forEach(k=>{const w=document.createElement("div");w.className="kid";w.appendChild(build(k));ks.appendChild(w)});
+    row.appendChild(ks);
+  }
+  return row;
+}
+function render(focusId){
+  box.innerHTML="";box.appendChild(build(root));
+  setSel(focusId||sel);
+  if(focusId){
+    const el=box.querySelector('[data-id="'+focusId+'"]');
+    if(el){el.focus();const r=document.createRange();r.selectNodeContents(el);const s=getSelection();s.removeAllRanges();s.addRange(r)}
+  }
+}
+function go(id){save();render(id)}
+function addChild(){const{n}=find(root,sel);const c=mk("");n.kids.push(c);go(c.id)}
+function addSib(){
+  if(sel===root.id)return;
+  const{p}=find(root,sel);const i=p.kids.findIndex(k=>k.id===sel);
+  const c=mk("");p.kids.splice(i+1,0,c);go(c.id);
+}
+function del(){
+  if(sel===root.id)return;
+  const{p}=find(root,sel);const i=p.kids.findIndex(k=>k.id===sel);
+  p.kids.splice(i,1);
+  go(p.kids[i-1]?p.kids[i-1].id:p.id);
+}
+[bc,bs,bd].forEach(b=>b.addEventListener("mousedown",e=>e.preventDefault()));
+bc.onclick=addChild;bs.onclick=addSib;bd.onclick=del;
+render();
+</script>
+</body>
+</html>
